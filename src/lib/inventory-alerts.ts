@@ -41,6 +41,58 @@ export const INVENTORY_ALERT_BANNER_CLASSES: Record<InventoryAlertId, string> = 
   suggested_not_selected: 'bg-emerald-50 border-emerald-200 text-emerald-800',
 };
 
+export interface CompiledKitMatcher {
+  id: string;
+  kitLower: string;
+  brand: string;
+  isChevrolet: boolean;
+  specificModels: string[];
+  identifierPairs: Array<[string, string]>;
+}
+
+const SPECIFIC_MODEL_TOKENS = ['spark', 'aveo', 'optra', 'dmax'];
+const IDENTIFIER_MODEL_TOKENS = [
+  'spark',
+  'aveo',
+  'optra',
+  'dmax',
+  'explorer',
+  'bronco',
+  'f150',
+  'blazer',
+  'grand cherokee',
+];
+
+export function compileKitMatchers(kits: Array<Pick<Kit, 'id' | 'name'>>): CompiledKitMatcher[] {
+  const compiled: CompiledKitMatcher[] = [];
+
+  for (const kit of kits) {
+    const kitLower = (kit.name || '').toLowerCase();
+    const words = kitLower.replace(/[()]/g, ' ').split(/[\s/-]+/).filter(Boolean);
+    const brand = words[0] || '';
+    const specificModels = words.filter((w) => SPECIFIC_MODEL_TOKENS.includes(w));
+    const identifierPairs: Array<[string, string]> = [];
+
+    for (let i = 1; i < words.length; i++) {
+      const w = words[i];
+      if (/\d/.test(w) || IDENTIFIER_MODEL_TOKENS.includes(w)) {
+        identifierPairs.push([w, w.replace(/l$/, '')]);
+      }
+    }
+
+    compiled.push({
+      id: kit.id,
+      kitLower,
+      brand,
+      isChevrolet: brand === 'chevrolet',
+      specificModels,
+      identifierPairs,
+    });
+  }
+
+  return compiled;
+}
+
 export function hasProductNoImage(product: Product): boolean {
   return !product.image_url && (!product.image_urls || product.image_urls.length === 0);
 }
@@ -53,58 +105,57 @@ export function compareNoImageWithCost(a: Product, b: Product): number {
   return (a.name || '').localeCompare(b.name || '');
 }
 
-export function hasSuggestedKitNotSelected(product: Product, kits: Kit[]): boolean {
-  if (!product.name || product.name.trim().length < 3 || kits.length === 0) return false;
+export function hasSuggestedKitNotSelected(
+  product: Product,
+  compiledKits: CompiledKitMatcher[]
+): boolean {
+  if (!product.name || product.name.trim().length < 3 || compiledKits.length === 0) return false;
   const prodLower = product.name.toLowerCase();
-  const selectedKitIds = new Set(product.kit_items?.map((item) => item.kit_id) || []);
+  const kitItems = product.kit_items;
+  const selectedKitIds =
+    kitItems && kitItems.length > 0 ? new Set(kitItems.map((item) => item.kit_id)) : null;
 
-  return kits.some((kit: Kit) => {
-    if (selectedKitIds.has(kit.id)) return false;
+  for (let i = 0; i < compiledKits.length; i++) {
+    const kit = compiledKits[i];
+    if (selectedKitIds && selectedKitIds.has(kit.id)) continue;
 
-    const kitLower = kit.name.toLowerCase();
-    if (prodLower.includes(kitLower)) {
+    if (kit.kitLower && prodLower.includes(kit.kitLower)) {
       return true;
     }
 
-    const words = kitLower.replace(/[()]/g, ' ').split(/[\s/-]+/).filter(Boolean);
-    if (words.length === 0) return false;
+    if (!kit.brand || kit.identifierPairs.length === 0) continue;
 
-    const brand = words[0];
-    let brandMatches = prodLower.includes(brand);
-    if (brand === 'chevrolet' && !brandMatches) {
+    let brandMatches = prodLower.includes(kit.brand);
+    if (!brandMatches && kit.isChevrolet) {
       brandMatches = prodLower.includes('chevy');
     }
 
-    const hasSpecificModel = words.some((w: string) => ['spark', 'aveo', 'optra', 'dmax'].includes(w));
-    const modelMatches =
-      hasSpecificModel &&
-      words.some((w: string) => ['spark', 'aveo', 'optra', 'dmax'].includes(w) && prodLower.includes(w));
+    if (!brandMatches && kit.specificModels.length > 0) {
+      for (let j = 0; j < kit.specificModels.length; j++) {
+        if (prodLower.includes(kit.specificModels[j])) {
+          brandMatches = true;
+          break;
+        }
+      }
+    }
 
-    if (!brandMatches && !modelMatches) return false;
+    if (!brandMatches) continue;
 
-    const identifiers = words.slice(1).filter((w: string) => {
-      if (/\d/.test(w)) return true;
-      if (
-        ['spark', 'aveo', 'optra', 'dmax', 'explorer', 'bronco', 'f150', 'blazer', 'grand cherokee'].includes(w)
-      ) {
+    for (let j = 0; j < kit.identifierPairs.length; j++) {
+      const [id, cleanId] = kit.identifierPairs[j];
+      if (prodLower.includes(id) || prodLower.includes(cleanId)) {
         return true;
       }
-      return false;
-    });
+    }
+  }
 
-    if (identifiers.length === 0) return false;
-
-    return identifiers.some((id: string) => {
-      const cleanId = id.replace(/l$/, '');
-      return prodLower.includes(id) || prodLower.includes(cleanId);
-    });
-  });
+  return false;
 }
 
 export interface InventoryAlertContext {
   defaultMinStock: number;
   noDescriptionIds: Set<string>;
-  kits: Kit[];
+  compiledKits: CompiledKitMatcher[];
 }
 
 export function matchesInventoryAlert(
@@ -140,7 +191,7 @@ export function matchesInventoryAlert(
     case 'no_kit':
       return !product.kit_items || product.kit_items.length === 0;
     case 'suggested_not_selected':
-      return hasSuggestedKitNotSelected(product, ctx.kits);
+      return hasSuggestedKitNotSelected(product, ctx.compiledKits);
     default:
       return true;
   }

@@ -12,7 +12,7 @@ import {
 } from '@tanstack/react-table';
 import Fuse from 'fuse.js';
 import { Product } from '@/types';
-import { useProducts, useBcvRate, useCategories, useBcvMultiplier, useUpdateProduct, useBrands, useBulkDeleteProducts, useDefaultMinStock, useKits, useProductsWithoutDescription } from '@/hooks/use-supabase';
+import { useProducts, useBcvRate, useCategories, useBcvMultiplier, useUpdateProduct, useBrands, useBulkDeleteProducts, useDefaultMinStock, useKitNames, useProductsWithoutDescription } from '@/hooks/use-supabase';
 import { useCartStore } from '@/store/cart-store';
 import { Badge } from '@/components/ui/badge';
 import { formatUSD, calculateBcvPrice, isMiscellaneousCategory, isMiscellaneousProduct } from '@/lib/utils';
@@ -20,6 +20,7 @@ import {
   type InventoryAlertId,
   INVENTORY_ALERT_LABELS,
   INVENTORY_ALERT_BANNER_CLASSES,
+  compileKitMatchers,
   matchesInventoryAlert,
   compareNoImageWithCost,
   consumePendingInventoryAlert,
@@ -99,12 +100,13 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
   const [editPrice, setEditPrice] = useState('');
 
   const { data: defaultMinStock = 0 } = useDefaultMinStock();
-  const { data: alertKits = [] } = useKits(undefined, {
-    enabled: !isMiscellaneous && !isMinStockAlert && alertFilter === 'suggested_not_selected',
-  });
-  const { data: noDescriptionProducts = [] } = useProductsWithoutDescription(
+  const { data: alertKitNames = [], isFetching: isFetchingAlertKits } = useKitNames(
+    !isMiscellaneous && !isMinStockAlert && alertFilter === 'suggested_not_selected'
+  );
+  const { data: noDescriptionProducts = [], isFetching: isFetchingNoDesc } = useProductsWithoutDescription(
     !isMiscellaneous && !isMinStockAlert && alertFilter === 'no_description'
   );
+  const compiledAlertKits = useMemo(() => compileKitMatchers(alertKitNames), [alertKitNames]);
   const noDescriptionIds = useMemo(
     () => new Set(noDescriptionProducts.map((p) => p.id)),
     [noDescriptionProducts]
@@ -306,7 +308,7 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
         matchesInventoryAlert(p, alertFilter, {
           defaultMinStock,
           noDescriptionIds,
-          kits: alertKits,
+          compiledKits: compiledAlertKits,
         })
       );
       if (alertFilter === 'no_image_with_cost' && !searchQuery) {
@@ -364,7 +366,7 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
     }
 
     return result;
-  }, [targetProducts, searchQuery, categoryFilter, brandFilter, stockFilter, webStatusFilter, wholesaleFilter, priceFilter, imageFilter, alertFilter, recentsOnly, fuse, getEffectiveMinStock, defaultMinStock, noDescriptionIds, alertKits]);
+  }, [targetProducts, searchQuery, categoryFilter, brandFilter, stockFilter, webStatusFilter, wholesaleFilter, priceFilter, imageFilter, alertFilter, recentsOnly, fuse, getEffectiveMinStock, defaultMinStock, noDescriptionIds, compiledAlertKits]);
 
   const [isMobile, setIsMobile] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -1145,7 +1147,12 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
           className={`flex flex-wrap items-center justify-between gap-2 px-3 md:px-4 py-2 border-b text-[12px] ${INVENTORY_ALERT_BANNER_CLASSES[alertFilter]}`}
         >
           <div className="flex items-center gap-2 min-w-0">
-            <Filter className="w-3.5 h-3.5 shrink-0" />
+            {(alertFilter === 'suggested_not_selected' && isFetchingAlertKits) ||
+            (alertFilter === 'no_description' && isFetchingNoDesc) ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            ) : (
+              <Filter className="w-3.5 h-3.5 shrink-0" />
+            )}
             <span className="font-medium shrink-0">Filtro de notificación:</span>
             <span className="font-bold truncate">{INVENTORY_ALERT_LABELS[alertFilter]}</span>
             <span className="font-mono tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded-sm bg-white/75 border border-current/20 shrink-0">

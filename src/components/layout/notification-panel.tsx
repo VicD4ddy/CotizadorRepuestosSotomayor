@@ -1,11 +1,12 @@
 'use client';
 
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { ImageOff, FileText, DollarSign, Tag, AlertTriangle, X, ChevronRight, ArrowLeft, Unlink, Sparkles, PackageX, Bell, Filter } from 'lucide-react';
-import { useProducts, useKits, useDefaultMinStock, useProductsWithoutDescription } from '@/hooks/use-supabase';
+import { ImageOff, FileText, DollarSign, Tag, AlertTriangle, X, ChevronRight, ArrowLeft, Unlink, Sparkles, PackageX, Bell, Filter, Loader2 } from 'lucide-react';
+import { useProducts, useKitNames, useDefaultMinStock, useProductsWithoutDescription } from '@/hooks/use-supabase';
 import { Product } from '@/types';
 import {
   type InventoryAlertId,
+  compileKitMatchers,
   hasProductNoImage,
   hasSuggestedKitNotSelected,
   compareNoImageWithCost,
@@ -26,17 +27,20 @@ interface NotificationItem {
 export function NotificationPanel() {
   const [isOpen, setIsOpen] = useState(false);
   const [expandedAlert, setExpandedAlert] = useState<NotificationItem | null>(null);
+  const [suggestedRequested, setSuggestedRequested] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const { data: products = [] } = useProducts();
-  const { data: kits = [] } = useKits(undefined, { enabled: isOpen });
+  const { data: kitNames = [], isFetching: isFetchingKitNames } = useKitNames(suggestedRequested);
   const { data: noDescription = [] } = useProductsWithoutDescription(isOpen);
   const { data: defaultMinStock = 0 } = useDefaultMinStock();
 
-  // Find products that have suggested kits that have not been selected (deferred until panel opens)
+  const compiledKits = useMemo(() => compileKitMatchers(kitNames), [kitNames]);
+
+  // Computed strictly on demand so clicking the bell renders immediately with zero CPU stall
   const suggestedNotSelected = useMemo(() => {
-    if (!isOpen || products.length === 0 || kits.length === 0) return [];
-    return products.filter((p) => hasSuggestedKitNotSelected(p, kits));
-  }, [isOpen, products, kits]);
+    if (!suggestedRequested || products.length === 0 || compiledKits.length === 0) return [];
+    return products.filter((p) => hasSuggestedKitNotSelected(p, compiledKits));
+  }, [suggestedRequested, products, compiledKits]);
 
   // Close on click outside
   useEffect(() => {
@@ -451,6 +455,62 @@ export function NotificationPanel() {
                       </button>
                     </div>
                   ))}
+
+                  {/* On-demand suggested kits analysis row */}
+                  {(!suggestedRequested || isFetchingKitNames) && (
+                    <div className="flex items-center gap-2 pr-3 hover:bg-slate-50 transition-colors">
+                      <button
+                        type="button"
+                        onClick={() => setSuggestedRequested(true)}
+                        disabled={isFetchingKitNames}
+                        className="flex-1 min-w-0 flex items-center gap-3 pl-4 py-3 text-left cursor-pointer disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
+                      >
+                        <div className="w-8 h-8 rounded-md flex items-center justify-center bg-emerald-50 text-emerald-600 shrink-0">
+                          {isFetchingKitNames ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-4 h-4" />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-[12px] font-semibold text-slate-800 truncate">
+                            Sugeridos sin seleccionar
+                          </p>
+                          <p className="text-[10px] text-slate-400">
+                            {isFetchingKitNames ? 'Analizando kits...' : 'Bajo demanda · clic para analizar'}
+                          </p>
+                        </div>
+                        {!isFetchingKitNames && (
+                          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-sm shrink-0">
+                            Analizar
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleFilterInTable('suggested_not_selected')}
+                        className="w-7 h-7 rounded-sm border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-700 text-slate-400 flex items-center justify-center shrink-0 transition-colors active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                        title="Filtrar Sugeridos sin seleccionar en la tabla"
+                        aria-label="Filtrar Sugeridos sin seleccionar en la tabla"
+                      >
+                        <Filter className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {suggestedRequested && !isFetchingKitNames && suggestedNotSelected.length === 0 && (
+                    <div className="flex items-center gap-3 px-4 py-2.5 text-slate-400 bg-slate-50/40">
+                      <div className="w-8 h-8 rounded-md flex items-center justify-center bg-slate-100 text-slate-400 shrink-0">
+                        <Sparkles className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[12px] font-medium text-slate-500 truncate">
+                          Sugeridos sin seleccionar
+                        </p>
+                        <p className="text-[10px] font-mono tabular-nums text-slate-400">0 pendientes</p>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

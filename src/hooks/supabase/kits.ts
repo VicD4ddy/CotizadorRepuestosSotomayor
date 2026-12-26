@@ -27,6 +27,27 @@ export function useUploadKitImage() {
 }
 
 // ========== Kits ==========
+export interface KitNameRef {
+  id: string;
+  name: string;
+}
+
+export function useKitNames(enabled: boolean) {
+  return useQuery<KitNameRef[]>({
+    queryKey: ['kits', 'names'],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('kits')
+        .select('id, name')
+        .order('name', { ascending: true });
+      if (error) throw error;
+      return (data || []) as KitNameRef[];
+    },
+    enabled,
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
 export function useKits(category?: string, options?: { enabled?: boolean }) {
   return useQuery<any[]>({
     queryKey: ['kits', category],
