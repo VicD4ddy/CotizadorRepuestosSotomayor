@@ -95,6 +95,7 @@ export function NotificationPanel() {
   // Single-pass memoized product alert classification
   const productAlerts = useMemo(() => {
     const noImage: Product[] = [];
+    const noImageWithCost: Product[] = [];
     const zeroCost: Product[] = [];
     const zeroPrice: Product[] = [];
     const noCategory: Product[] = [];
@@ -105,7 +106,11 @@ export function NotificationPanel() {
     let outOfStockCount = 0;
 
     for (const p of products) {
-      if (!p.image_url && (!p.image_urls || p.image_urls.length === 0)) noImage.push(p);
+      const hasNoImage = !p.image_url && (!p.image_urls || p.image_urls.length === 0);
+      if (hasNoImage) {
+        noImage.push(p);
+        if ((p.cost ?? 0) > 0) noImageWithCost.push(p);
+      }
       if (!p.cost || p.cost === 0) zeroCost.push(p);
       if (!p.price_usd || p.price_usd === 0) zeroPrice.push(p);
       if (!p.category_id) noCategory.push(p);
@@ -125,8 +130,17 @@ export function NotificationPanel() {
       }
     }
 
+    noImageWithCost.sort((a, b) => {
+      const costDiff = (b.cost ?? 0) - (a.cost ?? 0);
+      if (costDiff !== 0) return costDiff;
+      const stockDiff = (b.stock ?? 0) - (a.stock ?? 0);
+      if (stockDiff !== 0) return stockDiff;
+      return (a.name || '').localeCompare(b.name || '');
+    });
+
     return {
       noImage,
+      noImageWithCost,
       zeroCost,
       zeroPrice,
       noCategory,
@@ -142,6 +156,7 @@ export function NotificationPanel() {
     const items: NotificationItem[] = [];
     const {
       noImage,
+      noImageWithCost,
       zeroCost,
       zeroPrice,
       noCategory,
@@ -211,6 +226,18 @@ export function NotificationPanel() {
         bgColor: 'bg-amber-50',
         severity: 'warning',
         products: costEqualsPrice,
+      });
+    }
+
+    if (noImageWithCost.length > 0) {
+      items.push({
+        icon: <ImageOff className="w-4 h-4" />,
+        label: 'Sin imagen (con costo)',
+        count: noImageWithCost.length,
+        color: 'text-orange-600',
+        bgColor: 'bg-orange-50',
+        severity: 'warning',
+        products: noImageWithCost,
       });
     }
 
@@ -299,7 +326,7 @@ export function NotificationPanel() {
       >
         <Bell className="w-4 h-4" />
         {totalAlerts > 0 && (
-          <span className={`absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] flex items-center justify-center text-[9px] font-bold text-white rounded-full px-1 ${
+          <span className={`absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] flex items-center justify-center text-[9px] font-bold font-mono tabular-nums text-white rounded-full px-1 ${
             criticalCount > 0 ? 'bg-red-500' : 'bg-amber-500'
           }`}>
             {notifications.length}
@@ -325,7 +352,7 @@ export function NotificationPanel() {
                   {expandedAlert.icon}
                 </div>
                 <span className="text-[13px] font-bold text-slate-800">{expandedAlert.label}</span>
-                <span className={`ml-auto text-[11px] font-bold ${expandedAlert.color}`}>{expandedAlert.count}</span>
+                <span className={`ml-auto text-[11px] font-bold font-mono tabular-nums ${expandedAlert.color}`}>{expandedAlert.count}</span>
               </div>
 
               <div className="max-h-[400px] overflow-y-auto divide-y divide-slate-100">
@@ -345,14 +372,14 @@ export function NotificationPanel() {
                   >
                     <p className="text-[12px] font-semibold text-slate-800 truncate group-hover:text-emerald-700">{p.name}</p>
                     <div className="flex items-center gap-2 mt-0.5">
-                      <span className="font-mono text-[10px] text-slate-400 bg-slate-100 px-1 rounded">{p.code}</span>
+                      <span className="font-mono tabular-nums text-[10px] text-slate-400 bg-slate-100 px-1 rounded">{p.code}</span>
                       {(() => {
                         const min = (p.min_stock !== undefined && p.min_stock !== null && p.min_stock > 0)
                           ? p.min_stock
                           : (defaultMinStock || 0);
                         if (!min || min <= 0) return null;
                         return (
-                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                          <span className={`text-[10px] font-bold font-mono tabular-nums px-1.5 py-0.5 rounded ${
                             (p.stock ?? 0) <= 0 
                               ? 'bg-rose-100 text-rose-700 border border-rose-200' 
                               : 'bg-amber-100 text-amber-800 border border-amber-200'
@@ -362,10 +389,10 @@ export function NotificationPanel() {
                         );
                       })()}
                       {p.cost !== undefined && p.cost > 0 && (
-                        <span className="text-[10px] text-slate-400">Costo: ${p.cost.toFixed(2)}</span>
+                        <span className="text-[10px] font-mono tabular-nums text-slate-400">Costo: ${p.cost.toFixed(2)}</span>
                       )}
                       {p.price_usd !== undefined && p.price_usd > 0 && (
-                        <span className="text-[10px] text-slate-400">| Venta: ${p.price_usd.toFixed(2)}</span>
+                        <span className="text-[10px] font-mono tabular-nums text-slate-400">| Venta: ${p.price_usd.toFixed(2)}</span>
                       )}
                     </div>
                   </button>
@@ -411,12 +438,12 @@ export function NotificationPanel() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-[12px] font-semibold text-slate-800">{notif.label}</p>
-                        <p className="text-[10px] text-slate-400">
+                        <p className="text-[10px] font-mono tabular-nums text-slate-400">
                           {notif.count} producto{notif.count !== 1 ? 's' : ''}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <span className={`text-[13px] font-bold ${notif.color}`}>{notif.count}</span>
+                        <span className={`text-[13px] font-bold font-mono tabular-nums ${notif.color}`}>{notif.count}</span>
                         <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
                       </div>
                     </button>
@@ -426,7 +453,7 @@ export function NotificationPanel() {
 
               {notifications.length > 0 && (
                 <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50">
-                  <p className="text-[10px] text-slate-400 text-center">
+                  <p className="text-[10px] font-mono tabular-nums text-slate-400 text-center">
                     {totalAlerts.toLocaleString()} alerta{totalAlerts !== 1 ? 's' : ''} en {products.length.toLocaleString()} productos
                   </p>
                 </div>
