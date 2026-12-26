@@ -1,11 +1,19 @@
 'use client';
 
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { ImageOff, FileText, DollarSign, Tag, AlertTriangle, X, ChevronRight, ArrowLeft, Unlink, Sparkles, PackageX, Bell } from 'lucide-react';
+import { ImageOff, FileText, DollarSign, Tag, AlertTriangle, X, ChevronRight, ArrowLeft, Unlink, Sparkles, PackageX, Bell, Filter } from 'lucide-react';
 import { useProducts, useKits, useDefaultMinStock, useProductsWithoutDescription } from '@/hooks/use-supabase';
-import { Product, Kit } from '@/types';
+import { Product } from '@/types';
+import {
+  type InventoryAlertId,
+  hasProductNoImage,
+  hasSuggestedKitNotSelected,
+  compareNoImageWithCost,
+  dispatchApplyInventoryAlert,
+} from '@/lib/inventory-alerts';
 
 interface NotificationItem {
+  id: InventoryAlertId;
   icon: React.ReactNode;
   label: string;
   count: number;
@@ -27,57 +35,7 @@ export function NotificationPanel() {
   // Find products that have suggested kits that have not been selected (deferred until panel opens)
   const suggestedNotSelected = useMemo(() => {
     if (!isOpen || products.length === 0 || kits.length === 0) return [];
-
-    return products.filter((p) => {
-      if (!p.name || p.name.trim().length < 3) return false;
-      const prodLower = p.name.toLowerCase();
-      
-      // Get the set of currently selected kit IDs for this product
-      const selectedKitIds = new Set(p.kit_items?.map((item) => item.kit_id) || []);
-
-      // Check if there is any kit that is suggested but NOT in selectedKitIds
-      return kits.some((kit: Kit) => {
-        // If already selected, skip
-        if (selectedKitIds.has(kit.id)) return false;
-
-        const kitLower = kit.name.toLowerCase();
-        
-        // 1. Direct inclusion
-        if (prodLower.includes(kitLower)) {
-          return true;
-        }
-
-        // 2. Splitting and matching brand + key number/model
-        const words = kitLower.replace(/[()]/g, ' ').split(/[\s/-]+/).filter(Boolean);
-        if (words.length === 0) return false;
-
-        const brand = words[0];
-        let brandMatches = prodLower.includes(brand);
-        if (brand === 'chevrolet' && !brandMatches) {
-          brandMatches = prodLower.includes('chevy');
-        }
-
-        const hasSpecificModel = words.some((w: string) => ['spark', 'aveo', 'optra', 'dmax'].includes(w));
-        const modelMatches = hasSpecificModel && words.some((w: string) => ['spark', 'aveo', 'optra', 'dmax'].includes(w) && prodLower.includes(w));
-
-        if (!brandMatches && !modelMatches) return false;
-
-        const identifiers = words.slice(1).filter((w: string) => {
-          if (/\d/.test(w)) return true;
-          if (['spark', 'aveo', 'optra', 'dmax', 'explorer', 'bronco', 'f150', 'blazer', 'grand cherokee'].includes(w)) return true;
-          return false;
-        });
-
-        if (identifiers.length === 0) return false;
-
-        const hasIdMatch = identifiers.some((id: string) => {
-          const cleanId = id.replace(/l$/, '');
-          return prodLower.includes(id) || prodLower.includes(cleanId);
-        });
-
-        return hasIdMatch;
-      });
-    });
+    return products.filter((p) => hasSuggestedKitNotSelected(p, kits));
   }, [isOpen, products, kits]);
 
   // Close on click outside
@@ -106,7 +64,7 @@ export function NotificationPanel() {
     let outOfStockCount = 0;
 
     for (const p of products) {
-      const hasNoImage = !p.image_url && (!p.image_urls || p.image_urls.length === 0);
+      const hasNoImage = hasProductNoImage(p);
       if (hasNoImage) {
         noImage.push(p);
         if ((p.cost ?? 0) > 0) noImageWithCost.push(p);
@@ -130,13 +88,7 @@ export function NotificationPanel() {
       }
     }
 
-    noImageWithCost.sort((a, b) => {
-      const costDiff = (b.cost ?? 0) - (a.cost ?? 0);
-      if (costDiff !== 0) return costDiff;
-      const stockDiff = (b.stock ?? 0) - (a.stock ?? 0);
-      if (stockDiff !== 0) return stockDiff;
-      return (a.name || '').localeCompare(b.name || '');
-    });
+    noImageWithCost.sort(compareNoImageWithCost);
 
     return {
       noImage,
@@ -169,6 +121,7 @@ export function NotificationPanel() {
 
     if (lowStock.length > 0) {
       items.push({
+        id: 'low_stock',
         icon: <PackageX className="w-4 h-4" />,
         label: outOfStockCount > 0
           ? `Stock mínimo alcanzado (${outOfStockCount} agotado${outOfStockCount > 1 ? 's' : ''})`
@@ -183,6 +136,7 @@ export function NotificationPanel() {
 
     if (zeroCost.length > 0) {
       items.push({
+        id: 'zero_cost',
         icon: <DollarSign className="w-4 h-4" />,
         label: 'Costo en $0',
         count: zeroCost.length,
@@ -195,6 +149,7 @@ export function NotificationPanel() {
 
     if (zeroPrice.length > 0) {
       items.push({
+        id: 'zero_price',
         icon: <DollarSign className="w-4 h-4" />,
         label: 'Precio de venta en $0',
         count: zeroPrice.length,
@@ -207,6 +162,7 @@ export function NotificationPanel() {
 
     if (costGreaterThanPrice.length > 0) {
       items.push({
+        id: 'negative_margin',
         icon: <AlertTriangle className="w-4 h-4" />,
         label: 'Margen negativo (Costo > Precio)',
         count: costGreaterThanPrice.length,
@@ -219,6 +175,7 @@ export function NotificationPanel() {
 
     if (costEqualsPrice.length > 0) {
       items.push({
+        id: 'zero_margin',
         icon: <AlertTriangle className="w-4 h-4" />,
         label: 'Costo igual al precio (Sin margen)',
         count: costEqualsPrice.length,
@@ -231,6 +188,7 @@ export function NotificationPanel() {
 
     if (noImageWithCost.length > 0) {
       items.push({
+        id: 'no_image_with_cost',
         icon: <ImageOff className="w-4 h-4" />,
         label: 'Sin imagen (con costo)',
         count: noImageWithCost.length,
@@ -243,6 +201,7 @@ export function NotificationPanel() {
 
     if (noImage.length > 0) {
       items.push({
+        id: 'no_image',
         icon: <ImageOff className="w-4 h-4" />,
         label: 'Productos sin imagen',
         count: noImage.length,
@@ -255,6 +214,7 @@ export function NotificationPanel() {
 
     if (noDescription.length > 0) {
       items.push({
+        id: 'no_description',
         icon: <FileText className="w-4 h-4" />,
         label: 'Sin descripción',
         count: noDescription.length,
@@ -267,6 +227,7 @@ export function NotificationPanel() {
 
     if (noCategory.length > 0) {
       items.push({
+        id: 'no_category',
         icon: <Tag className="w-4 h-4" />,
         label: 'Sin categoría asignada',
         count: noCategory.length,
@@ -279,6 +240,7 @@ export function NotificationPanel() {
 
     if (noKit.length > 0) {
       items.push({
+        id: 'no_kit',
         icon: <Unlink className="w-4 h-4" />,
         label: 'Sin motor/tren asignado',
         count: noKit.length,
@@ -291,6 +253,7 @@ export function NotificationPanel() {
 
     if (suggestedNotSelected.length > 0) {
       items.push({
+        id: 'suggested_not_selected',
         icon: <Sparkles className="w-4 h-4" />,
         label: 'Sugeridos sin seleccionar',
         count: suggestedNotSelected.length,
@@ -313,6 +276,12 @@ export function NotificationPanel() {
 
   const handleToggle = () => {
     setIsOpen(!isOpen);
+    setExpandedAlert(null);
+  };
+
+  const handleFilterInTable = (alertId: InventoryAlertId) => {
+    dispatchApplyInventoryAlert(alertId);
+    setIsOpen(false);
     setExpandedAlert(null);
   };
 
@@ -341,18 +310,31 @@ export function NotificationPanel() {
           {/* === DETAIL VIEW: product list for selected alert === */}
           {expandedAlert ? (
             <>
-              <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-100 bg-slate-50">
+              <div className="flex items-center gap-2 px-3 py-2.5 border-b border-slate-100 bg-slate-50">
                 <button
+                  type="button"
                   onClick={() => setExpandedAlert(null)}
-                  className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-slate-200 transition-colors text-slate-500"
+                  className="w-6 h-6 rounded-sm flex items-center justify-center hover:bg-slate-200 transition-colors text-slate-500 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  title="Volver a alertas"
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
-                <div className={`w-6 h-6 rounded flex items-center justify-center ${expandedAlert.bgColor} ${expandedAlert.color}`}>
+                <div className={`w-6 h-6 rounded-sm flex items-center justify-center shrink-0 ${expandedAlert.bgColor} ${expandedAlert.color}`}>
                   {expandedAlert.icon}
                 </div>
-                <span className="text-[13px] font-bold text-slate-800">{expandedAlert.label}</span>
-                <span className={`ml-auto text-[11px] font-bold font-mono tabular-nums ${expandedAlert.color}`}>{expandedAlert.count}</span>
+                <div className="flex-1 min-w-0">
+                  <span className="text-[12.5px] font-bold text-slate-800 block truncate">{expandedAlert.label}</span>
+                </div>
+                <span className={`text-[11px] font-bold font-mono tabular-nums shrink-0 ${expandedAlert.color}`}>{expandedAlert.count}</span>
+                <button
+                  type="button"
+                  onClick={() => handleFilterInTable(expandedAlert.id)}
+                  className="px-2 py-1 rounded-sm bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  title="Aplicar esta alerta como filtro en la tabla de inventario"
+                >
+                  <Filter className="w-3 h-3" />
+                  <span>Filtrar en tabla</span>
+                </button>
               </div>
 
               <div className="max-h-[400px] overflow-y-auto divide-y divide-slate-100">
@@ -398,9 +380,16 @@ export function NotificationPanel() {
                   </button>
                 ))}
                 {expandedAlert.products.length > 50 && (
-                  <div className="px-4 py-3 text-center text-[11px] text-slate-400 italic">
-                    ...y {expandedAlert.products.length - 50} productos más
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleFilterInTable(expandedAlert.id)}
+                    className="w-full px-4 py-2.5 text-center text-[11.5px] font-semibold text-emerald-700 bg-emerald-50/70 hover:bg-emerald-100/80 transition-colors flex items-center justify-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
+                  >
+                    <Filter className="w-3 h-3" />
+                    <span className="font-mono tabular-nums">
+                      Ver todos los {expandedAlert.count} productos en la tabla →
+                    </span>
+                  </button>
                 )}
               </div>
             </>
@@ -427,26 +416,40 @@ export function NotificationPanel() {
                 </div>
               ) : (
                 <div className="max-h-[350px] overflow-y-auto divide-y divide-slate-100">
-                  {notifications.map((notif, i) => (
-                    <button
-                      key={i}
-                      onClick={() => setExpandedAlert(notif)}
-                      className="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 transition-colors text-left"
+                  {notifications.map((notif) => (
+                    <div
+                      key={notif.id}
+                      className="flex items-center gap-2 pr-3 hover:bg-slate-50 transition-colors"
                     >
-                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${notif.bgColor} ${notif.color} shrink-0`}>
-                        {notif.icon}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-[12px] font-semibold text-slate-800">{notif.label}</p>
-                        <p className="text-[10px] font-mono tabular-nums text-slate-400">
-                          {notif.count} producto{notif.count !== 1 ? 's' : ''}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className={`text-[13px] font-bold font-mono tabular-nums ${notif.color}`}>{notif.count}</span>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
-                      </div>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedAlert(notif)}
+                        className="flex-1 min-w-0 flex items-center gap-3 pl-4 py-3 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
+                      >
+                        <div className={`w-8 h-8 rounded-md flex items-center justify-center ${notif.bgColor} ${notif.color} shrink-0`}>
+                          {notif.icon}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-[12px] font-semibold text-slate-800 truncate">{notif.label}</p>
+                          <p className="text-[10px] font-mono tabular-nums text-slate-400">
+                            {notif.count} producto{notif.count !== 1 ? 's' : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className={`text-[13px] font-bold font-mono tabular-nums ${notif.color}`}>{notif.count}</span>
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleFilterInTable(notif.id)}
+                        className="w-7 h-7 rounded-sm border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-700 text-slate-400 flex items-center justify-center shrink-0 transition-colors active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                        title="Filtrar en la tabla de inventario"
+                        aria-label={`Filtrar ${notif.label} en la tabla`}
+                      >
+                        <Filter className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}

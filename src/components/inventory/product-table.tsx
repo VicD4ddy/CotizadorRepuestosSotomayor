@@ -12,10 +12,18 @@ import {
 } from '@tanstack/react-table';
 import Fuse from 'fuse.js';
 import { Product } from '@/types';
-import { useProducts, useBcvRate, useCategories, useBcvMultiplier, useUpdateProduct, useBrands, useBulkDeleteProducts, useDefaultMinStock } from '@/hooks/use-supabase';
+import { useProducts, useBcvRate, useCategories, useBcvMultiplier, useUpdateProduct, useBrands, useBulkDeleteProducts, useDefaultMinStock, useKits, useProductsWithoutDescription } from '@/hooks/use-supabase';
 import { useCartStore } from '@/store/cart-store';
 import { Badge } from '@/components/ui/badge';
 import { formatUSD, calculateBcvPrice, isMiscellaneousCategory, isMiscellaneousProduct } from '@/lib/utils';
+import {
+  type InventoryAlertId,
+  INVENTORY_ALERT_LABELS,
+  INVENTORY_ALERT_BANNER_CLASSES,
+  matchesInventoryAlert,
+  compareNoImageWithCost,
+  consumePendingInventoryAlert,
+} from '@/lib/inventory-alerts';
 import { Search, SlidersHorizontal, Plus, Minus, Image as ImageIcon, ArrowUpDown, Pencil, History, Clock, Save, X, Trash2, CheckSquare, Eye, EyeOff, AlertTriangle, PackageX, PackageMinus, Bell, Check, ClipboardCheck, Loader2, Store, RotateCcw, PlusCircle, Filter } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
@@ -70,6 +78,7 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
   const [wholesaleFilter, setWholesaleFilter] = useState<string>('all');
   const [priceFilter, setPriceFilter] = useState<string>('all');
   const [imageFilter, setImageFilter] = useState<string>('all');
+  const [alertFilter, setAlertFilter] = useState<InventoryAlertId | null>(null);
   const [recentsOnly, setRecentsOnly] = useState(!!showRecentsOnMount);
   const [minStockSubFilter, setMinStockSubFilter] = useState<'all_alert' | 'out_of_stock' | 'low_stock' | 'all_configured'>('all_alert');
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -90,6 +99,16 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
   const [editPrice, setEditPrice] = useState('');
 
   const { data: defaultMinStock = 0 } = useDefaultMinStock();
+  const { data: alertKits = [] } = useKits(undefined, {
+    enabled: !isMiscellaneous && !isMinStockAlert && alertFilter === 'suggested_not_selected',
+  });
+  const { data: noDescriptionProducts = [] } = useProductsWithoutDescription(
+    !isMiscellaneous && !isMinStockAlert && alertFilter === 'no_description'
+  );
+  const noDescriptionIds = useMemo(
+    () => new Set(noDescriptionProducts.map((p) => p.id)),
+    [noDescriptionProducts]
+  );
   const [isBulkMinStockOpen, setIsBulkMinStockOpen] = useState(false);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
 
@@ -199,6 +218,41 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
     return () => window.removeEventListener('open-product', handler);
   }, [products]);
 
+  const applyAlertFilter = useCallback((alertId: InventoryAlertId) => {
+    setCategoryFilter('all');
+    setBrandFilter('all');
+    setStockFilter('all');
+    setWebStatusFilter('all');
+    setWholesaleFilter('all');
+    setPriceFilter('all');
+    setImageFilter('all');
+    setSearchQuery('');
+    setSearchInput('');
+    setRecentsOnly(false);
+    setSorting([]);
+    setAlertFilter(alertId);
+  }, []);
+
+  // Listen for apply-inventory-alert events from notification panel
+  useEffect(() => {
+    if (isMiscellaneous || isMinStockAlert) return;
+
+    const pending = consumePendingInventoryAlert();
+    if (pending) {
+      applyAlertFilter(pending);
+    }
+
+    const handler = (e: Event) => {
+      const alertId = (e as CustomEvent<{ alertId?: InventoryAlertId }>).detail?.alertId;
+      if (alertId) {
+        consumePendingInventoryAlert();
+        applyAlertFilter(alertId);
+      }
+    };
+    window.addEventListener('apply-inventory-alert', handler);
+    return () => window.removeEventListener('apply-inventory-alert', handler);
+  }, [isMiscellaneous, isMinStockAlert, applyAlertFilter]);
+
   // Listen for global-search events from header
   useEffect(() => {
     const handler = (e: Event) => {
@@ -239,12 +293,26 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
     wholesaleFilter !== 'all' ||
     priceFilter !== 'all' ||
     imageFilter !== 'all' ||
+    Boolean(alertFilter) ||
     recentsOnly;
 
   const filteredProducts = useMemo(() => {
     let result = searchQuery && fuse
       ? fuse.search(searchQuery).map((r) => r.item)
       : targetProducts;
+
+    if (alertFilter) {
+      result = result.filter((p) =>
+        matchesInventoryAlert(p, alertFilter, {
+          defaultMinStock,
+          noDescriptionIds,
+          kits: alertKits,
+        })
+      );
+      if (alertFilter === 'no_image_with_cost' && !searchQuery) {
+        result = [...result].sort(compareNoImageWithCost);
+      }
+    }
 
     if (categoryFilter !== 'all') {
       result = result.filter((p) => p.category_id === categoryFilter);
@@ -296,7 +364,7 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
     }
 
     return result;
-  }, [targetProducts, searchQuery, categoryFilter, brandFilter, stockFilter, webStatusFilter, wholesaleFilter, priceFilter, imageFilter, recentsOnly, fuse, getEffectiveMinStock]);
+  }, [targetProducts, searchQuery, categoryFilter, brandFilter, stockFilter, webStatusFilter, wholesaleFilter, priceFilter, imageFilter, alertFilter, recentsOnly, fuse, getEffectiveMinStock, defaultMinStock, noDescriptionIds, alertKits]);
 
   const [isMobile, setIsMobile] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -315,7 +383,7 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
 
   useEffect(() => {
     setDisplayLimit(isMobile ? 35 : 100);
-  }, [isMobile, searchQuery, categoryFilter, brandFilter, stockFilter, webStatusFilter, wholesaleFilter, priceFilter, imageFilter, recentsOnly, minStockSubFilter]);
+  }, [isMobile, searchQuery, categoryFilter, brandFilter, stockFilter, webStatusFilter, wholesaleFilter, priceFilter, imageFilter, alertFilter, recentsOnly, minStockSubFilter]);
 
   // Limit displayed products in batches (35 mobile / 100 desktop) both unfiltered and filtered for instant DOM rendering
   const displayProducts = useMemo(() => {
@@ -1071,6 +1139,30 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
         </span>
       </div>
 
+      {/* Active Notification Alert Filter Chip */}
+      {alertFilter && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 px-3 md:px-4 py-2 border-b text-[12px] ${INVENTORY_ALERT_BANNER_CLASSES[alertFilter]}`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Filter className="w-3.5 h-3.5 shrink-0" />
+            <span className="font-medium shrink-0">Filtro de notificación:</span>
+            <span className="font-bold truncate">{INVENTORY_ALERT_LABELS[alertFilter]}</span>
+            <span className="font-mono tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded-sm bg-white/75 border border-current/20 shrink-0">
+              {filteredProducts.length}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAlertFilter(null)}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-sm bg-white/80 hover:bg-white border border-current/20 text-[11px] font-semibold transition-colors active:scale-95 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+          >
+            <X className="w-3 h-3" />
+            <span>Quitar filtro</span>
+          </button>
+        </div>
+      )}
+
       {/* Filter Bar */}
       {showFilters && (
         <div className="flex flex-wrap items-center gap-3 p-3 bg-slate-50 border-b border-slate-200">
@@ -1178,8 +1270,10 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
               setBrandFilter('all');
               setStockFilter('all');
               setWebStatusFilter('all');
+              setWholesaleFilter('all');
               setPriceFilter('all');
               setImageFilter('all');
+              setAlertFilter(null);
               setSearchQuery('');
               setSearchInput('');
               setRecentsOnly(false);
