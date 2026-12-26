@@ -286,15 +286,18 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
     [targetProducts, hasSearchQuery]
   );
 
-  const isFiltering =
-    searchQuery ||
+  const hasDrawerFilters =
     categoryFilter !== 'all' ||
     brandFilter !== 'all' ||
     stockFilter !== 'all' ||
     webStatusFilter !== 'all' ||
     wholesaleFilter !== 'all' ||
     priceFilter !== 'all' ||
-    imageFilter !== 'all' ||
+    imageFilter !== 'all';
+
+  const isFiltering =
+    searchQuery ||
+    hasDrawerFilters ||
     Boolean(alertFilter) ||
     recentsOnly;
 
@@ -908,10 +911,10 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
 
   return (
     <div className="flex flex-col h-full bg-white rounded-lg border border-slate-200 shadow-sm min-w-0 overflow-hidden">
-      {/* Title Bar */}
-      <div className="flex items-center justify-between p-3 md:p-4 border-b border-slate-200">
-        <div className="flex items-center gap-2 md:gap-3">
-          <h2 className="text-[15px] md:text-[18px] font-bold text-slate-900 flex items-center gap-2">
+      {/* Title Bar (+ unified desktop search/filters for Inventario & Misceláneos) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 md:gap-3 p-3 md:px-4 md:py-2.5 border-b border-slate-200 bg-white">
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
+          <h2 className="text-[15px] md:text-[17px] font-bold text-slate-900 flex items-center gap-2 truncate">
             {isMinStockAlert ? (
               <>
                 <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0" />
@@ -920,7 +923,7 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
             ) : isMiscellaneous ? (
               categoryFilter !== 'all'
                 ? categories.find((c) => c.id === categoryFilter)?.name || 'Misceláneos'
-                : 'Catálogo de Misceláneos (Aceites y Lubricantes)'
+                : 'Misceláneos'
             ) : (
               categoryFilter !== 'all'
                 ? categories.find((c) => c.id === categoryFilter)?.name || 'Lista de Repuestos'
@@ -933,19 +936,84 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
               isMinStockAlert
                 ? 'bg-rose-100 text-rose-800'
                 : 'bg-slate-100 text-slate-700'
-            } hover:bg-slate-100 text-[10px] font-bold uppercase tracking-widest border-none px-3 py-1 rounded-md hidden sm:block`}
+            } hover:bg-slate-100 font-mono tabular-nums text-[10px] font-bold uppercase tracking-widest border-none px-2.5 py-1 rounded-sm hidden sm:inline-flex items-center shrink-0`}
           >
-            {filteredProducts.length} ÍTEMS
+            {filteredProducts.length.toLocaleString()} ÍTEMS
           </Badge>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+
+        {/* Unified Desktop Search & Filter Controls (Inventario & Misceláneos) */}
+        {!isMinStockAlert && (
+          <div className="hidden md:flex items-center gap-2 flex-1 min-w-[280px] max-w-[660px] justify-center">
+            <div className="relative flex-1 min-w-[160px] max-w-[360px]">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+              <input
+                placeholder="Buscar por SKU, Nombre..."
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    setSearchQuery(searchInput);
+                  }
+                }}
+                inputMode="search"
+                autoComplete="off"
+                className="w-full pl-8 pr-7 h-9 rounded-sm bg-white border border-slate-200 text-[12.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchInput('');
+                    setSearchQuery('');
+                  }}
+                  aria-label="Limpiar búsqueda"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-sm text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowFilters(!showFilters)}
+              className={`relative flex items-center gap-1.5 h-9 px-3 rounded-sm border text-[12.5px] font-medium transition-all shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                showFilters || hasDrawerFilters
+                  ? 'bg-slate-100 border-slate-300 text-slate-900'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Filter className="w-3.5 h-3.5" />
+              <span>Filtros</span>
+              {hasDrawerFilters && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRecentsOnly(!recentsOnly)}
+              className={`flex items-center gap-1.5 h-9 px-2.5 rounded-sm border text-[12.5px] font-medium transition-all shrink-0 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                recentsOnly
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Últimos Subidos</span>
+            </button>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
           {isMinStockAlert && (
             <>
               <Button
                 onClick={handleGeneratePhysicalAuditReport}
                 disabled={isGeneratingReport}
                 variant="outline"
-                className="gap-2 h-[36px] text-[13px] px-3 md:px-4 rounded-md border-slate-300 text-slate-700 bg-white hover:bg-slate-50 font-semibold shadow-xs"
+                className="gap-2 h-[36px] text-[13px] px-3 md:px-4 rounded-sm border-slate-300 text-slate-700 bg-white hover:bg-slate-50 font-semibold shadow-xs"
                 title="Generar reporte PDF para verificar y contar el stock físico en el almacén"
               >
                 {isGeneratingReport ? (
@@ -955,7 +1023,7 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
                 )}
                 <span>Generar Reporte</span>
                 {selectedIds.size > 0 && (
-                  <span className="text-[10px] bg-slate-100 text-slate-700 font-bold px-1.5 py-0.2 rounded-full border border-slate-200">
+                  <span className="text-[10px] font-mono tabular-nums bg-slate-100 text-slate-700 font-bold px-1.5 py-0.5 rounded-full border border-slate-200">
                     {selectedIds.size}
                   </span>
                 )}
@@ -964,16 +1032,16 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
               <Button 
                 onClick={() => setIsBulkMinStockOpen(true)} 
                 variant="outline" 
-                className="gap-2 h-[36px] text-[13px] px-3 md:px-4 rounded-md border-rose-200 text-rose-700 bg-rose-50/60 hover:bg-rose-100 font-semibold shadow-xs"
+                className="gap-2 h-[36px] text-[13px] px-3 md:px-4 rounded-sm border-rose-200 text-rose-700 bg-rose-50/60 hover:bg-rose-100 font-semibold shadow-xs"
               >
                 <SlidersHorizontal className="w-4 h-4 text-rose-600" />
                 Configurar Mínimos
               </Button>
             </>
           )}
-          <Button onClick={handleAddProduct} className="bg-emerald-500 hover:bg-emerald-600 text-white gap-2 h-[36px] text-[13px] px-3 md:px-4 rounded-md hidden md:flex cursor-pointer">
+          <Button onClick={handleAddProduct} className="bg-emerald-500 hover:bg-emerald-600 text-white gap-1.5 h-9 text-[12.5px] px-3 rounded-sm hidden md:flex cursor-pointer shrink-0">
             <PlusCircle className="w-4 h-4 text-white" />
-            Añadir Producto
+            <span>Añadir Producto</span>
           </Button>
         </div>
       </div>
@@ -1086,8 +1154,12 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
         </div>
       )}
 
-      {/* Search & Filters — Sticky on mobile for quick access */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 md:p-4 border-b border-slate-200 bg-white min-w-0 sticky top-0 md:static z-20">
+      {/* Search & Filters — Always visible on Alerta Stock and mobile; merged into Title Bar on desktop Inventario/Misceláneos */}
+      <div
+        className={`${
+          isMinStockAlert ? 'flex' : 'flex md:hidden'
+        } flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 md:p-4 border-b border-slate-200 bg-white min-w-0 sticky top-0 md:static z-20`}
+      >
         <div className="flex items-center gap-2 md:gap-3 flex-1 min-w-0">
             <div className="relative flex-1 min-w-0 md:max-w-[400px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 shrink-0" />
