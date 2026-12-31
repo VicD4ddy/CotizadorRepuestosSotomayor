@@ -5,7 +5,13 @@ import { useUpdateQuote, useBcvMultiplier, useBcvRate } from '@/hooks/use-supaba
 import { formatUSD, cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { Calendar, User, Phone, ShoppingCart, Download, Check, Trash2, MessageCircle, XCircle, Ban } from 'lucide-react';
-import { getRandomWhatsAppPhrase, buildWhatsAppQuoteMessage } from '@/lib/whatsapp-phrases';
+import {
+  getRandomWhatsAppPhrase,
+  buildWhatsAppQuoteMessage,
+  normalizeVenezuelanPhone,
+  openWhatsAppChat,
+  downloadBlobSafely,
+} from '@/lib/whatsapp-phrases';
 import { Badge } from '@/components/ui/badge';
 import { useState } from 'react';
 import { generateQuotePDF } from '@/lib/generate-quote-pdf';
@@ -138,10 +144,7 @@ export function QuoteDetailsDialog({ open, onOpenChange, quote, onDelete }: Quot
   const handleWhatsApp = async () => {
     if (!quote) return;
 
-    let phone = quote.client_phone?.replace(/[^0-9]/g, '') || '';
-    if (phone.length === 11 && phone.startsWith('0')) {
-      phone = '58' + phone.substring(1);
-    }
+    const phone = normalizeVenezuelanPhone(quote.client_phone);
     if (!phone) {
       toast.error('Esta cotización no tiene número de teléfono');
       return;
@@ -151,35 +154,26 @@ export function QuoteDetailsDialog({ open, onOpenChange, quote, onDelete }: Quot
     try {
       const randomPhrase = getRandomWhatsAppPhrase();
       const bcvRate = quote.bcv_rate || currentBcvRate;
-
-      // Generate and download PDF first
       const resolvedDocType = docBadge || 'Cotización';
-      const { blob, fileName } = await generateQuotePDF({
-        quote,
-        currency: 'both',
-        bcvMultiplier,
-        returnBlob: true,
-        bcvRate,
-        randomPhrase,
-        documentType: resolvedDocType,
-      });
 
-      if (blob) {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        a.click();
-        URL.revokeObjectURL(url);
-      }
-
-      // Copiar imagen al portapapeles
-      try {
-        await copyQuoteToClipboard(quote, bcvMultiplier, bcvRate, randomPhrase);
-        toast.success('Imagen copiada. Presiona "Pegar" (Ctrl+V) en el chat de WhatsApp.', { duration: 5000 });
-      } catch (err) {
-        console.error('Failed to copy image to clipboard', err);
-      }
+      // Run clipboard copy (while document still has focus) and PDF generation in parallel
+      const [pdfResult, imageCopied] = await Promise.all([
+        generateQuotePDF({
+          quote,
+          currency: 'both',
+          bcvMultiplier,
+          returnBlob: true,
+          bcvRate,
+          randomPhrase,
+          documentType: resolvedDocType,
+        }),
+        copyQuoteToClipboard(quote, bcvMultiplier, bcvRate, randomPhrase)
+          .then(() => true)
+          .catch((err) => {
+            console.error('Failed to copy image to clipboard', err);
+            return false;
+          }),
+      ]);
 
       const msg = buildWhatsAppQuoteMessage({
         clientName: quote.client_name,
@@ -187,14 +181,31 @@ export function QuoteDetailsDialog({ open, onOpenChange, quote, onDelete }: Quot
         phrase: randomPhrase,
       });
 
-      const encoded = encodeURIComponent(msg);
-      window.open(`https://wa.me/${phone}?text=${encoded}`, '_blank');
+      // Launch WhatsApp BEFORE triggering the PDF download so browser user activation is preserved
+      openWhatsAppChat({ phone, message: msg });
+
+      if (pdfResult.blob) {
+        window.setTimeout(() => {
+          downloadBlobSafely(pdfResult.blob!, pdfResult.fileName);
+        }, 150);
+      }
 
       if (!quote.status || quote.status.toLowerCase() === 'cotizada') {
         handleUpdateStatus('Enviada por WhatsApp');
       }
 
-      toast.success('PDF descargado. Adjunta el archivo en el chat de WhatsApp.');
+      toast.success(
+        imageCopied
+          ? 'Imagen copiada y PDF descargado. Pega la imagen (Ctrl+V) en WhatsApp.'
+          : 'PDF descargado. Adjunta el archivo en el chat de WhatsApp.',
+        {
+          duration: 8000,
+          action: {
+            label: 'Abrir WhatsApp',
+            onClick: () => openWhatsAppChat({ phone, message: msg }),
+          },
+        }
+      );
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
         toast.error('Error al enviar por WhatsApp');

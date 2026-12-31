@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef, startTransition } from 'react';
 import dynamic from 'next/dynamic';
 import {
   useReactTable,
@@ -48,6 +48,91 @@ const BulkMinStockDialog = dynamic(
 
 const columnHelper = createColumnHelper<Product>();
 
+const EMPTY_PRODUCTS: Product[] = [];
+const EMPTY_CATEGORIES: any[] = [];
+const EMPTY_BRANDS: any[] = [];
+const EMPTY_KIT_NAMES: { id: string; name: string }[] = [];
+
+interface ProductSearchInputProps {
+  committedValue: string;
+  onCommit: (value: string) => void;
+  submitOnEnterOnly: boolean;
+  variant: 'desktop' | 'responsive';
+}
+
+function ProductSearchInput({
+  committedValue,
+  onCommit,
+  submitOnEnterOnly,
+  variant,
+}: ProductSearchInputProps) {
+  const [draft, setDraft] = useState(committedValue);
+
+  useEffect(() => {
+    setDraft(committedValue);
+  }, [committedValue]);
+
+  const isDesktop = variant === 'desktop';
+
+  return (
+    <div
+      className={
+        isDesktop
+          ? 'relative flex-1 min-w-[160px] max-w-[360px]'
+          : 'relative flex-1 min-w-0 md:max-w-[400px]'
+      }
+    >
+      <Search
+        className={
+          isDesktop
+            ? 'absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none'
+            : 'absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 shrink-0 pointer-events-none'
+        }
+      />
+      <input
+        placeholder="Buscar por SKU, Nombre..."
+        value={draft}
+        onChange={(e) => {
+          const next = e.target.value;
+          setDraft(next);
+          if (!submitOnEnterOnly) {
+            onCommit(next);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            onCommit(draft);
+          }
+        }}
+        inputMode="search"
+        autoComplete="off"
+        className={
+          isDesktop
+            ? 'w-full pl-8 pr-7 h-9 rounded-sm bg-white border border-slate-200 text-[12.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all'
+            : 'w-full pl-9 pr-9 md:pr-8 h-[44px] md:h-[36px] rounded-sm bg-white border border-slate-200 text-[14px] md:text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all'
+        }
+      />
+      {draft && (
+        <button
+          type="button"
+          onClick={() => {
+            setDraft('');
+            onCommit('');
+          }}
+          aria-label="Limpiar búsqueda"
+          className={
+            isDesktop
+              ? 'absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-sm text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500'
+              : 'absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-sm hover:bg-slate-100 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500'
+          }
+        >
+          <X className={isDesktop ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 interface ProductTableProps {
   showRecentsOnMount?: boolean;
   isMiscellaneous?: boolean;
@@ -55,11 +140,14 @@ interface ProductTableProps {
 }
 
 export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAlert }: ProductTableProps) {
-  const { data: products = [], isLoading } = useProducts();
+  const { data: productsData, isLoading } = useProducts();
+  const products = productsData ?? EMPTY_PRODUCTS;
   const { data: bcvRate = 36.5 } = useBcvRate();
   const { data: bcvMultiplier = 1.4 } = useBcvMultiplier();
-  const { data: categories = [] } = useCategories();
-  const { data: brands = [] } = useBrands();
+  const { data: categoriesData } = useCategories();
+  const categories = categoriesData ?? EMPTY_CATEGORIES;
+  const { data: brandsData } = useBrands();
+  const brands = brandsData ?? EMPTY_BRANDS;
   const cartItems = useCartStore((s) => s.items);
   const addItem = useCartStore((s) => s.addItem);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
@@ -70,7 +158,6 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
   );
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchInput, setSearchInput] = useState('');
   const [displayLimit, setDisplayLimit] = useState(100);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [brandFilter, setBrandFilter] = useState<string>('all');
@@ -100,12 +187,14 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
   const [editPrice, setEditPrice] = useState('');
 
   const { data: defaultMinStock = 0 } = useDefaultMinStock();
-  const { data: alertKitNames = [], isFetching: isFetchingAlertKits } = useKitNames(
+  const { data: alertKitNamesData, isFetching: isFetchingAlertKits } = useKitNames(
     !isMiscellaneous && !isMinStockAlert && alertFilter === 'suggested_not_selected'
   );
-  const { data: noDescriptionProducts = [], isFetching: isFetchingNoDesc } = useProductsWithoutDescription(
+  const alertKitNames = alertKitNamesData ?? EMPTY_KIT_NAMES;
+  const { data: noDescriptionProductsData, isFetching: isFetchingNoDesc } = useProductsWithoutDescription(
     !isMiscellaneous && !isMinStockAlert && alertFilter === 'no_description'
   );
+  const noDescriptionProducts = noDescriptionProductsData ?? EMPTY_PRODUCTS;
   const compiledAlertKits = useMemo(() => compileKitMatchers(alertKitNames), [alertKitNames]);
   const noDescriptionIds = useMemo(
     () => new Set(noDescriptionProducts.map((p) => p.id)),
@@ -220,6 +309,12 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
     return () => window.removeEventListener('open-product', handler);
   }, [products]);
 
+  const commitSearch = useCallback((value: string) => {
+    startTransition(() => {
+      setSearchQuery(value);
+    });
+  }, []);
+
   const applyAlertFilter = useCallback((alertId: InventoryAlertId) => {
     setCategoryFilter('all');
     setBrandFilter('all');
@@ -229,7 +324,6 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
     setPriceFilter('all');
     setImageFilter('all');
     setSearchQuery('');
-    setSearchInput('');
     setRecentsOnly(false);
     setSorting([]);
     setAlertFilter(alertId);
@@ -260,9 +354,9 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
     const handler = (e: Event) => {
       const query = (e as CustomEvent).detail?.query;
       if (typeof query === 'string') {
-        setSearchInput(query);
-        setSearchQuery(query);
-        // Ensure filters are shown if there's a search query
+        startTransition(() => {
+          setSearchQuery(query);
+        });
         if (query) {
           setShowFilters(true);
         }
@@ -272,19 +366,39 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
     return () => window.removeEventListener('global-search', handler);
   }, []);
 
-  // Fuzzy search (initialized lazily only when search query is non-empty)
-  const hasSearchQuery = searchQuery.trim().length > 0;
-  const fuse = useMemo(
+  // Pre-indexed lowercase fields for sub-3ms multi-word search across SKU, Name & Brand
+  const indexedProducts = useMemo(
     () =>
-      hasSearchQuery
-        ? new Fuse(targetProducts, {
-            keys: ['code', 'name'],
-            threshold: 0.3,
-            includeScore: true,
-          })
-        : null,
-    [targetProducts, hasSearchQuery]
+      targetProducts.map((product) => {
+        const codeLower = (product.code || '').toLowerCase();
+        const nameLower = (product.name || '').toLowerCase();
+        const brandLower = (product.brands?.name || '').toLowerCase();
+        return {
+          product,
+          codeLower,
+          nameLower,
+          combined: `${codeLower} ${nameLower} ${brandLower}`,
+        };
+      }),
+    [targetProducts]
   );
+
+  // Lazy Fuse.js cache — only constructed if direct multi-word search yields 0 matches
+  const fuseCacheRef = useRef<{ source: Product[]; instance: Fuse<Product> } | null>(null);
+  const getFuseInstance = useCallback(() => {
+    if (!fuseCacheRef.current || fuseCacheRef.current.source !== targetProducts) {
+      fuseCacheRef.current = {
+        source: targetProducts,
+        instance: new Fuse(targetProducts, {
+          keys: ['code', 'name', 'brands.name'],
+          threshold: 0.3,
+          ignoreLocation: true,
+          includeScore: true,
+        }),
+      };
+    }
+    return fuseCacheRef.current.instance;
+  }, [targetProducts]);
 
   const hasDrawerFilters =
     categoryFilter !== 'all' ||
@@ -296,15 +410,51 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
     imageFilter !== 'all';
 
   const isFiltering =
-    searchQuery ||
+    searchQuery.trim().length > 0 ||
     hasDrawerFilters ||
     Boolean(alertFilter) ||
     recentsOnly;
 
   const filteredProducts = useMemo(() => {
-    let result = searchQuery && fuse
-      ? fuse.search(searchQuery).map((r) => r.item)
-      : targetProducts;
+    const trimmedQuery = searchQuery.trim().toLowerCase();
+    let result: Product[];
+
+    if (trimmedQuery) {
+      const tokens = trimmedQuery.split(/\s+/).filter(Boolean);
+      const ranked: Array<{ product: Product; rank: number }> = [];
+
+      for (let i = 0; i < indexedProducts.length; i++) {
+        const entry = indexedProducts[i];
+        let allMatch = true;
+        for (let t = 0; t < tokens.length; t++) {
+          if (!entry.combined.includes(tokens[t])) {
+            allMatch = false;
+            break;
+          }
+        }
+        if (!allMatch) continue;
+
+        let rank = 5;
+        if (entry.codeLower === trimmedQuery) rank = 0;
+        else if (entry.codeLower.startsWith(trimmedQuery)) rank = 1;
+        else if (entry.codeLower.includes(trimmedQuery)) rank = 2;
+        else if (entry.nameLower.startsWith(trimmedQuery)) rank = 3;
+        else if (entry.nameLower.includes(trimmedQuery)) rank = 4;
+
+        ranked.push({ product: entry.product, rank });
+      }
+
+      if (ranked.length > 0) {
+        ranked.sort((a, b) => a.rank - b.rank);
+        result = ranked.map((r) => r.product);
+      } else if (trimmedQuery.length >= 3) {
+        result = getFuseInstance().search(trimmedQuery).map((r) => r.item);
+      } else {
+        result = [];
+      }
+    } else {
+      result = targetProducts;
+    }
 
     if (alertFilter) {
       result = result.filter((p) =>
@@ -369,7 +519,17 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
     }
 
     return result;
-  }, [targetProducts, searchQuery, categoryFilter, brandFilter, stockFilter, webStatusFilter, wholesaleFilter, priceFilter, imageFilter, alertFilter, recentsOnly, fuse, getEffectiveMinStock, defaultMinStock, noDescriptionIds, compiledAlertKits]);
+  }, [targetProducts, indexedProducts, getFuseInstance, searchQuery, categoryFilter, brandFilter, stockFilter, webStatusFilter, wholesaleFilter, priceFilter, imageFilter, alertFilter, recentsOnly, getEffectiveMinStock, defaultMinStock, noDescriptionIds, compiledAlertKits]);
+
+  const defaultSortedProducts = useMemo(() => {
+    const sorted = [...targetProducts];
+    sorted.sort((a, b) => {
+      const dateA = a.updated_at || a.created_at || '';
+      const dateB = b.updated_at || b.created_at || '';
+      return dateB > dateA ? 1 : dateB < dateA ? -1 : 0;
+    });
+    return sorted;
+  }, [targetProducts]);
 
   const [isMobile, setIsMobile] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
@@ -392,17 +552,9 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
 
   // Limit displayed products in batches (35 mobile / 100 desktop) both unfiltered and filtered for instant DOM rendering
   const displayProducts = useMemo(() => {
-    if (isFiltering) {
-      return filteredProducts.slice(0, displayLimit);
-    }
-    // Sort by most recently updated/created first for the default view
-    const sorted = [...filteredProducts].sort((a, b) => {
-      const dateA = a.updated_at || a.created_at || '';
-      const dateB = b.updated_at || b.created_at || '';
-      return dateB.localeCompare(dateA);
-    });
-    return sorted.slice(0, displayLimit);
-  }, [filteredProducts, displayLimit, isFiltering]);
+    const source = isFiltering ? filteredProducts : defaultSortedProducts;
+    return source.slice(0, displayLimit);
+  }, [filteredProducts, defaultSortedProducts, displayLimit, isFiltering]);
 
   const hasMore = displayLimit < filteredProducts.length;
   const remainingCount = filteredProducts.length - displayLimit;
@@ -945,35 +1097,12 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
         {/* Unified Desktop Search & Filter Controls (Inventario & Misceláneos) */}
         {!isMinStockAlert && (
           <div className="hidden md:flex items-center gap-2 flex-1 min-w-[280px] max-w-[660px] justify-center">
-            <div className="relative flex-1 min-w-[160px] max-w-[360px]">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-              <input
-                placeholder="Buscar por SKU, Nombre..."
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    setSearchQuery(searchInput);
-                  }
-                }}
-                inputMode="search"
-                autoComplete="off"
-                className="w-full pl-8 pr-7 h-9 rounded-sm bg-white border border-slate-200 text-[12.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
-              />
-              {searchInput && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchInput('');
-                    setSearchQuery('');
-                  }}
-                  aria-label="Limpiar búsqueda"
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-sm text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+            <ProductSearchInput
+              committedValue={searchQuery}
+              onCommit={commitSearch}
+              submitOnEnterOnly={true}
+              variant="desktop"
+            />
 
             <button
               type="button"
@@ -1161,30 +1290,12 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
         } flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 md:p-4 border-b border-slate-200 bg-white min-w-0 sticky top-0 md:static z-20`}
       >
         <div className="flex items-center gap-2 md:gap-3 flex-1 min-w-0">
-            <div className="relative flex-1 min-w-0 md:max-w-[400px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 shrink-0" />
-            <input
-                placeholder="Buscar por SKU, Nombre..."
-                value={searchInput}
-                onChange={(e) => { setSearchInput(e.target.value); if (typeof window !== 'undefined' && window.innerWidth < 1024) setSearchQuery(e.target.value); }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    setSearchQuery(searchInput);
-                  }
-                }}
-                inputMode="search"
-                autoComplete="off"
-                className="w-full pl-9 pr-9 md:pr-3 h-[44px] md:h-[36px] rounded bg-white border border-slate-200 text-[14px] md:text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500/40 focus:border-emerald-500/40 transition-all"
+            <ProductSearchInput
+              committedValue={searchQuery}
+              onCommit={commitSearch}
+              submitOnEnterOnly={!isMobile}
+              variant="responsive"
             />
-            {searchInput && (
-              <button
-                onClick={() => { setSearchInput(''); setSearchQuery(''); }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-full hover:bg-slate-100 transition-colors md:hidden"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-            </div>
             <button
             onClick={() => setShowFilters(!showFilters)}
             className={`flex items-center gap-1.5 h-[36px] px-3 rounded border text-[13px] font-medium transition-all shrink-0 cursor-pointer ${
@@ -1354,7 +1465,6 @@ export function ProductTable({ showRecentsOnMount, isMiscellaneous, isMinStockAl
               setImageFilter('all');
               setAlertFilter(null);
               setSearchQuery('');
-              setSearchInput('');
               setRecentsOnly(false);
             }}
             className="text-[12px] text-slate-500 hover:text-slate-900 transition-colors ml-auto font-medium"

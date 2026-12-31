@@ -26,7 +26,13 @@ import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Quote } from '@/types';
 import { sortQuoteItems } from '@/lib/tren-delantero';
-import { getRandomWhatsAppPhrase, buildWhatsAppQuoteMessage } from '@/lib/whatsapp-phrases';
+import {
+  getRandomWhatsAppPhrase,
+  buildWhatsAppQuoteMessage,
+  normalizeVenezuelanPhone,
+  openWhatsAppChat,
+  downloadBlobSafely,
+} from '@/lib/whatsapp-phrases';
 
 const QuoteSaveDialog = dynamic(
   () => import('./quote-save-dialog').then((m) => m.QuoteSaveDialog),
@@ -155,10 +161,7 @@ export function QuoteCart({ onCollapse }: QuoteCartProps = {}) {
       return;
     }
 
-    let phone = clientPhone?.replace(/[^0-9]/g, '') || '';
-    if (phone.length === 11 && phone.startsWith('0')) {
-      phone = '58' + phone.substring(1);
-    }
+    const phone = normalizeVenezuelanPhone(clientPhone);
     if (!phone) {
       toast.error('Ingresa el número de teléfono del cliente');
       return;
@@ -172,7 +175,6 @@ export function QuoteCart({ onCollapse }: QuoteCartProps = {}) {
     setIsGeneratingPdf(true);
     try {
       const tempQuote = buildTempQuote();
-      
       const randomPhrase = getRandomWhatsAppPhrase();
 
       const [{ generateQuotePDF }, { copyQuoteToClipboard }] = await Promise.all([
@@ -180,25 +182,23 @@ export function QuoteCart({ onCollapse }: QuoteCartProps = {}) {
         import('@/lib/capture-quote'),
       ]);
 
-      const { blob, fileName } = await generateQuotePDF({ quote: tempQuote, currency: 'both', bcvMultiplier, returnBlob: true, randomPhrase, bcvRate });
-
-      // Copiar imagen al portapapeles PRIMERO (requiere foco)
-      try {
-        await copyQuoteToClipboard(tempQuote, bcvMultiplier, bcvRate, randomPhrase);
-        toast.success('Imagen copiada. Presiona "Pegar" (Ctrl+V) en el chat de WhatsApp.', { duration: 5000 });
-      } catch (err) {
-        console.error('Failed to copy image to clipboard', err);
-      }
-
-      // Download the PDF DESPUÉS
-      if (blob) {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        a.click();
-        URL.revokeObjectURL(url);
-      }
+      // Run clipboard copy (while document still has focus) and PDF generation in parallel
+      const [pdfResult, imageCopied] = await Promise.all([
+        generateQuotePDF({
+          quote: tempQuote,
+          currency: 'both',
+          bcvMultiplier,
+          returnBlob: true,
+          randomPhrase,
+          bcvRate,
+        }),
+        copyQuoteToClipboard(tempQuote, bcvMultiplier, bcvRate, randomPhrase)
+          .then(() => true)
+          .catch((err) => {
+            console.error('Failed to copy image to clipboard', err);
+            return false;
+          }),
+      ]);
 
       const baseTotal = items.reduce(
         (sum, item) => sum + (item.unit_price_usd || 0) * (item.quantity || 1),
@@ -209,9 +209,15 @@ export function QuoteCart({ onCollapse }: QuoteCartProps = {}) {
         phrase: randomPhrase,
       });
 
-      const encoded = encodeURIComponent(msg);
-      // Open WhatsApp directly with the client's phone number
-      window.open(`https://wa.me/${phone}?text=${encoded}`, '_blank');
+      // Launch WhatsApp BEFORE triggering the PDF download so browser user activation is preserved
+      openWhatsAppChat({ phone, message: msg });
+
+      if (pdfResult.blob) {
+        window.setTimeout(() => {
+          downloadBlobSafely(pdfResult.blob!, pdfResult.fileName);
+        }, 150);
+      }
+
       // Save the quote to the database to register it in history
       await createQuote.mutateAsync({
         quote: {
@@ -233,7 +239,18 @@ export function QuoteCart({ onCollapse }: QuoteCartProps = {}) {
       });
 
       // No limpiamos el carrito para que el usuario pueda seguir interactuando
-      toast.success('PDF descargado y cotización registrada. Adjunta el archivo en el chat de WhatsApp.');
+      toast.success(
+        imageCopied
+          ? 'Imagen copiada, PDF descargado y cotización registrada. Pega la imagen (Ctrl+V) en WhatsApp.'
+          : 'PDF descargado y cotización registrada en el historial.',
+        {
+          duration: 8000,
+          action: {
+            label: 'Abrir WhatsApp',
+            onClick: () => openWhatsAppChat({ phone, message: msg }),
+          },
+        }
+      );
     } catch (err: any) {
       console.error('Error in handleWhatsApp:', err);
       if (err?.name !== 'AbortError') {

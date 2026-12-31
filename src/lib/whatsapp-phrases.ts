@@ -42,3 +42,87 @@ export function buildWhatsAppQuoteMessage({
 
   return `${greeting} adjunto tu ${resolvedDoc} de *Repuestos Sotomayor*.\n\n_${closingPhrase}_`;
 }
+
+/**
+ * Normalizes Venezuelan phone numbers (handles +58, 0058, 580..., 0412..., 412..., etc.).
+ */
+export function normalizeVenezuelanPhone(raw?: string | null): string {
+  let digits = (raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+  if (digits.length === 13 && digits.startsWith('580')) {
+    return `58${digits.slice(3)}`;
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return `58${digits.slice(1)}`;
+  }
+  if (digits.length === 10 && (digits.startsWith('4') || digits.startsWith('2'))) {
+    return `58${digits}`;
+  }
+  return digits;
+}
+
+/**
+ * Safely triggers a Blob download without revoking the Object URL prematurely.
+ */
+export function downloadBlobSafely(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 10000);
+}
+
+/**
+ * Opens WhatsApp directly into the chat:
+ * - On desktop: uses `whatsapp://send?...` via anchor click (opens Windows WhatsApp Desktop
+ *   directly without leaving an empty tab or hitting popup blockers).
+ * - On mobile: uses `https://api.whatsapp.com/send?...`.
+ */
+export function openWhatsAppChat({
+  phone,
+  message,
+}: {
+  phone?: string | null;
+  message: string;
+}): { url: string; fallbackUrl: string } {
+  const normalizedPhone = normalizeVenezuelanPhone(phone);
+  const query = normalizedPhone
+    ? `phone=${normalizedPhone}&text=${encodeURIComponent(message)}`
+    : `text=${encodeURIComponent(message)}`;
+
+  const desktopAppUrl = `whatsapp://send?${query}`;
+  const webApiUrl = `https://api.whatsapp.com/send?${query}`;
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+  if (!isMobile) {
+    const a = document.createElement('a');
+    a.href = desktopAppUrl;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return { url: desktopAppUrl, fallbackUrl: webApiUrl };
+  }
+
+  const win = window.open(webApiUrl, '_blank', 'noopener,noreferrer');
+  if (!win) {
+    const a = document.createElement('a');
+    a.href = webApiUrl;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+  return { url: webApiUrl, fallbackUrl: webApiUrl };
+}
